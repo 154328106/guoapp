@@ -42,3 +42,10 @@ HongguoClient+PlaybackResolve.swift（取流）、HongguoClient+SeriesAndWeb.swi
   上游的货架由「详情内联 relate 列表 + plan/v?scene=10&stick_ids= + 按标题搜索归组」三路合并，
   本项目 
 ative/core/provider_hongguo_seasons.go 走的是标题搜索归组 + 详情补集数/上线日期。
+
+## 已知：换集后「播一下就停住」
+
+现象：预开下一集后连刷，偶尔切到某一集播 1 秒画面就不动，日志里没有任何 [Play] 报错；换走再换回来（重新 open）就恢复。
+定位方向：播放器只有一个实例在播但没有进度 → 不是取流失败，而是播放器生命周期被插队（open 与 stop 竞争）。
+本项目处理：同一播放器的 open / stop 排队（provider 层无关），另加「在播但 5 秒无进度」的自愈重开与日志。
+
