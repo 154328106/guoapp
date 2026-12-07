@@ -1,9 +1,10 @@
-.dart_tool/
+﻿.dart_tool/
 .flutter-plugins*
 .pub-cache/
 build/
 dist/
 coverage/
+.build-cache/
 
 native/build/
 android/app/src/main/jniLibs/
