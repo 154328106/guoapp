@@ -404,17 +404,22 @@ class PlaybackSession extends ChangeNotifier {
     _errorTimer?.cancel();
     _pendingError = false;
     final position = currentPosition;
+    // 刚开头就冻住时，从 0 重开。接着停住的那一帧会再次落进同一处。
+    final resumeAt = reason == 'position_frozen' && position < 2 ? 0.0 : position;
     final action = current.local
         ? PlaybackRecoveryAction.stop
-        : _recovery.next(current);
+        : _recovery.next(
+            current,
+            reopenFirst: reason == 'position_frozen',
+          );
     DiaryService.add(
       '[Play] 自动恢复 原因=$reason 处理=${action.name} 线路=${current.routeIndex + 1}/${current.routeCount}',
     );
     if (action != PlaybackRecoveryAction.stop) {
-      await play(_index, position: position, recovery: action);
+      await play(_index, position: resumeAt, recovery: action);
       return;
     }
-    _resumePosition = position;
+    _resumePosition = resumeAt;
     final ticket = _generation;
     try {
       await _serialize(() async {
@@ -470,17 +475,30 @@ class PlaybackSession extends ChangeNotifier {
       await platform.setProperty('video-sync', 'audio');
       await platform.setProperty('framedrop', 'vo');
     }
+    // 红果是分片 MP4，第一段大约 0.56 秒。磁盘缓存碰到下一段的跳跃读取会停住，
+    // mpv 仍报 playing、也不进缓冲。只留内存缓存，进度才能继续走。
+    await platform.setProperty('cache-on-disk', 'no');
+    final userAgent = plan.headers['User-Agent'];
+    if (userAgent != null && userAgent.isNotEmpty) {
+      await platform.setProperty('user-agent', userAgent);
+    }
+    final referer = plan.headers['Referer'];
+    if (referer != null && referer.isNotEmpty) {
+      await platform.setProperty('referrer', referer);
+    }
     await platform.setProperty(
       'demuxer-lavf-o',
       [
+        // 写在白名单前面：白名单值里有逗号，解析一旦在那里停下，后面的密钥就丢了。
+        'advanced_editlist=0',
+        if (plan.decryptionKey.isNotEmpty)
+          'decryption_key=${plan.decryptionKey}',
         'seg_max_retry=3',
         'strict=experimental',
         'allowed_extensions=ALL',
         plan.local
             ? 'protocol_whitelist=[file,crypto,data]'
             : 'protocol_whitelist=[http,https,tcp,tls,crypto,data,file]',
-        if (plan.decryptionKey.isNotEmpty)
-          'decryption_key=${plan.decryptionKey}',
       ].join(','),
     );
     await platform.setProperty('network-timeout', '20');
@@ -662,19 +680,20 @@ class PlaybackSession extends ChangeNotifier {
     _bind();
     _openedIndex = index;
     _acceptErrors = true;
-    // 换集时先等上一集完全关闭再播放新的一集：两个播放器共用一个画面输出，
-    // 旧播放器还在 stop() 的过程中 play() 新一集，会把刚起来的这一集顶停（播约 1 秒就停）。
+    // 两个播放器共用一个画面输出。上一集还没停就切画面、开播，
+    // 新的一集会在第一小段（大约半秒）之后被顶停，mpv 仍显示 playing。
     final stopping = _enqueue(previous, () => previous.stop());
     if (previousPlan != null) unawaited(_release(previousPlan.session));
     danmaku.setPlan(plan);
-    _notify();
     _syncDanmaku();
     try {
       await _limitCache(next, false);
       await next.setVolume(volume);
       await _setRate(_rate);
       await stopping.timeout(const Duration(milliseconds: 1500), onTimeout: () {});
-      if (_current(ticket) && _foreground && _playIntent) await next.play();
+      if (!_current(ticket)) return;
+      _notify();
+      if (_foreground && _playIntent) await next.play();
     } catch (_) {
       if (_current(ticket)) _queueRecovery('open_exception');
     }

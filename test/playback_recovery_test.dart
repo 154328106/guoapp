@@ -176,6 +176,19 @@ void main() {
       expect(recovery.next(_plan(route: 1, routes: 2)), PlaybackRecoveryAction.refresh);
     });
 
+    test('进度冻住时先重开当前线路，再换备用', () {
+      final recovery = PlaybackRecovery();
+      final plan = _plan(routes: 10);
+      expect(
+        recovery.next(plan, reopenFirst: true),
+        PlaybackRecoveryAction.refresh,
+      );
+      expect(
+        recovery.next(plan, reopenFirst: true),
+        PlaybackRecoveryAction.alternative,
+      );
+    });
+
     test('reset 后重新开始计数', () {
       final recovery = PlaybackRecovery();
       recovery.next(_plan());

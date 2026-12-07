@@ -12,9 +12,16 @@ class PlaybackRecovery {
     _refreshes = 0;
   }
 
-  PlaybackRecoveryAction next(PlaybackPlan plan) {
+  /// `reopenFirst`：进度冻在原地时先重开当前线路。
+  /// 备用线路往往是同一份片子的另一个地址，换过去还是停在同一处。
+  PlaybackRecoveryAction next(PlaybackPlan plan, {bool reopenFirst = false}) {
     if (_attempts >= maxAttempts) {
       return PlaybackRecoveryAction.stop;
+    }
+    if (reopenFirst && _refreshes < 1) {
+      _attempts++;
+      _refreshes++;
+      return PlaybackRecoveryAction.refresh;
     }
     if (plan.hasAlternative) {
       _attempts++;

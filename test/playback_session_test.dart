@@ -398,6 +398,23 @@ void main() {
     expect(standby.state.playing, isTrue);
   });
 
+  test('开头冻在半秒时从头重开当前线路，不换备用', () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final (session, player) = await _open(repository, store);
+    await _settle(player);
+    final before = repository.resolved.length;
+
+    player.progress(_seconds(.56), duration: _seconds(100));
+    await Future<void>.delayed(const Duration(seconds: 7));
+    await pumpEventQueue();
+
+    expect(session.paused, isFalse);
+    expect(repository.fallbacks, 0, reason: '同一份片子换地址还是会停在这一帧');
+    expect(repository.resolved.length, greaterThan(before));
+    expect(player.opened.last.start, isNull, reason: '要从头开，不能再seek到停住的位置');
+  });
+
   test('播放器自己停了（CDN 断流）也会自动重开', () async {
     final repository = _PlaybackRepository();
     final store = await openStore();
