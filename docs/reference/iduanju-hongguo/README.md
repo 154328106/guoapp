@@ -52,3 +52,6 @@ ative/core/provider_hongguo_seasons.go 走的是标题搜索归组 + 详情补�
 
 （2026-12-08 03:2x 记录：GitHub Actions 出现 startup_failure，iOS 预览包重跑中。）
 
+
+（再次触发 iOS 预览：03:41）
+
