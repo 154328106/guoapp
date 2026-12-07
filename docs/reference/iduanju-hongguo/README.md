@@ -49,3 +49,6 @@ ative/core/provider_hongguo_seasons.go 走的是标题搜索归组 + 详情补�
 定位方向：播放器只有一个实例在播但没有进度 → 不是取流失败，而是播放器生命周期被插队（open 与 stop 竞争）。
 本项目处理：同一播放器的 open / stop 排队（provider 层无关），另加「在播但 5 秒无进度」的自愈重开与日志。
 
+
+（2026-12-08 03:2x 记录：GitHub Actions 出现 startup_failure，iOS 预览包重跑中。）
+
