@@ -1,7 +1,6 @@
 name: iOS preview
 
-# 只出 iOS 未签名 IPA 给自己试，产物在 Actions 运行详情的 Artifacts 里下载。
-# 不打 tag、不建 Release，不会触发应用内的「检查更新」。
+
 on:
   push:
     branches: [ui-preview]
