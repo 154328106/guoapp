@@ -113,11 +113,14 @@ extension HongguoClient {
 
     // MARK: fallback_api / key_seed
 
-    /// Inline video_list with decodable renditions → return directly; otherwise negotiate compatible H.264/HEVC via `fallback_api` (`codec_type=1/3`).
+    /// Inline video_list with decodable renditions → return directly; otherwise (or when bytevc2 drops 1080p) negotiate compatible H.264/HEVC via `fallback_api` (`codec_type=1/3`).
     func materialize(_ vm: [String: Any], vid: String) async throws -> HGResolvedVideo {
         let seed = Self.keySeed(vm)
         let inlineResult = Self.hasInlineList(vm) ? Self.parseVideoModel(vm, vid: vid, keySeed: seed) : nil
-        if let inlineResult, !inlineResult.streams.isEmpty { return inlineResult }
+        let inlineMaxH = Self.maxStreamHeight(inlineResult)
+        let needFallback = (inlineResult?.streams.isEmpty ?? true) ||
+            (Self.hasByteVC2(vm) && (inlineMaxH < 1080 || (inlineResult?.streams.count ?? 0) <= 1))
+        if let inlineResult, !needFallback { return inlineResult }
 
         let fb = Self.fallbackAPI(vm["fallback_api"])
         guard !fb.isEmpty else { return inlineResult ?? Self.parseVideoModel(vm, vid: vid, keySeed: seed) }
@@ -138,7 +141,7 @@ extension HongguoClient {
         }
         if let orig = baseComponents.url, !candidateURLs.contains(orig) { candidateURLs.append(orig) }
 
-        var lastFallback = inlineResult
+        var bestFallback: HGResolvedVideo?
         for target in candidateURLs {
             var req = URLRequest(url: target, timeoutInterval: 15)
             req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -157,18 +160,58 @@ extension HongguoClient {
                 guard !info.isEmpty else { continue }
                 if info["video_duration"] == nil { info["video_duration"] = vm["video_duration"] }
                 if info["url_expire"] == nil { info["url_expire"] = vm["url_expire"] }
-                var r = Self.parseVideoModel(info, vid: vid, keySeed: Self.keySeed(info) ?? seed)
-                lastFallback = r
+                let r = Self.parseVideoModel(info, vid: vid, keySeed: Self.keySeed(info) ?? seed)
                 if !r.streams.isEmpty {
-                    r.note = "fallback_api"
-                    NSLog("[HG] fallback_api followed vid=%@ streams=%d", vid, r.streams.count)
-                    return r
+                    bestFallback = Self.pickBetterResolved(bestFallback, r)
+                    if Self.maxStreamHeight(bestFallback) >= 1080 { break }
                 }
             } catch {
                 continue
             }
         }
-        return lastFallback ?? Self.parseVideoModel(vm, vid: vid, keySeed: seed)
+        if let fbRes = bestFallback, !fbRes.streams.isEmpty {
+            if let inlineResult, !inlineResult.streams.isEmpty {
+                let merged = Self.mergeResolvedStreams(inlineResult, fbRes)
+                NSLog("[HG] fallback_api merged vid=%@ streams=%d maxH=%d", vid, merged.streams.count, Self.maxStreamHeight(merged))
+                return merged
+            }
+            var out = fbRes
+            out.note = "fallback_api"
+            NSLog("[HG] fallback_api followed vid=%@ streams=%d", vid, out.streams.count)
+            return out
+        }
+        return inlineResult ?? Self.parseVideoModel(vm, vid: vid, keySeed: seed)
+    }
+
+    static func hasByteVC2(_ vm: [String: Any]) -> Bool {
+        var entries: [[String: Any]] = []
+        if let m = vm["video_list"] as? [String: Any] { entries = m.values.compactMap { $0 as? [String: Any] } }
+        else { entries = J.arr(vm["video_list"]).compactMap { $0 as? [String: Any] } }
+        for v in entries {
+            let meta = J.dict(v["video_meta"])
+            let codec = J.firstNonEmpty(J.str(meta["codec_type"]), J.str(v["codec_type"])).lowercased()
+            if codec == "bytevc2" || J.str(v["gear_des_key"]).lowercased().contains("bytevc2") { return true }
+        }
+        return false
+    }
+
+    private static func mergeResolvedStreams(_ a: HGResolvedVideo, _ b: HGResolvedVideo) -> HGResolvedVideo {
+        let sorted = (a.streams + b.streams).sorted { x, y in
+            let hx = streamHeight(x), hy = streamHeight(y)
+            if hx != hy { return hx > hy }
+            let x264 = (x.codec == "h264" || x.codec == "avc1"), y264 = (y.codec == "h264" || y.codec == "avc1")
+            if x264 != y264 { return x264 }
+            return (x.bitrate ?? 0) > (y.bitrate ?? 0)
+        }
+        var seen = Set<String>()
+        var streams: [HGStream] = []
+        for s in sorted where seen.insert(s.id).inserted { streams.append(s) }
+        guard let top = streams.first else { return a }
+        return HGResolvedVideo(
+            vid: a.vid, url: top.url, key: top.key.isEmpty ? nil : top.key,
+            duration: a.duration ?? b.duration, expiresAt: a.expiresAt ?? b.expiresAt,
+            err: nil, streams: streams, note: "fallback_api"
+        )
     }
 
     static func hasInlineList(_ vm: [String: Any]) -> Bool {

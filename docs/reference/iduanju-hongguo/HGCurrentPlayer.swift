@@ -41,7 +41,7 @@ enum HGCurrentPlayer {
         return out
     }
 
-    /// Medusa v5 mobile playback signer (7.4.5.32 preload/v1 & video_tab/v1, field 21 = 312).
+    /// Medusa v5 mobile playback signer (7.4.7.32 video_model/v1, preload/v1 & video_tab/v1, field 21 = 369).
     static func signPlaybackV5(
         pairs: [(String, String)],
         nowMillis: Int64,
@@ -50,7 +50,7 @@ enum HGCurrentPlayer {
         entropy: [UInt8]? = nil,
         processNonce: String = defaultProcessNonce,
         processStarted: Int64 = defaultProcessStarted,
-        field21: Int? = HGProtocol.shared.current.field21
+        field21: Int? = 369
     ) throws -> (query: String, headers: [String: String]) {
         let ent = entropy ?? Bytes.random(16)
         guard nowMillis > 1000, ent.count >= 16 else { throw bad() }

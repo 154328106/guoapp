@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+﻿import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../series_seasons.dart';
 import '../app_scope.dart';
 import '../downloads/download_picker_page.dart';
 import '../player/playback_handle.dart';
@@ -203,6 +204,9 @@ class _DetailPageState extends State<DetailPage> {
   final _groupFocus = <FocusNode>[];
   final _episodeFocus = List.generate(episodeGroupSize, (_) => FocusNode());
   bool _entered = false;
+  SeriesSeasonShelf? _seasons;
+  bool _seasonsRequested = false;
+  final _seasonFocus = <FocusNode>[];
 
   @override
   void didChangeDependencies() {
@@ -212,6 +216,35 @@ class _DetailPageState extends State<DetailPage> {
       widget.store,
       widget.drama,
     )..addListener(_preopen);
+    _loadSeasons();
+  }
+
+  /// 红果「系列多季」：后台静默拉取，拿不到就不显示这一块。
+  void _loadSeasons() {
+    if (_seasonsRequested || widget.drama.source != 'hongguo') return;
+    _seasonsRequested = true;
+    final repository = AppScope.of(context).repository;
+    repository
+        .seriesSeasons(widget.drama)
+        .then((shelf) {
+          if (!mounted || shelf == null) return;
+          setState(() {
+            _seasons = shelf;
+            while (_seasonFocus.length < shelf.items.length) {
+              _seasonFocus.add(FocusNode());
+            }
+          });
+        })
+        .catchError((Object _) => null);
+  }
+
+  void _openSeason(SeriesSeason season) {
+    if (season.current || season.seriesId.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DetailPage(store: widget.store, drama: season.toDrama()),
+      ),
+    );
   }
 
   @override
@@ -224,6 +257,7 @@ class _DetailPageState extends State<DetailPage> {
       _descriptionFocus,
       ..._groupFocus,
       ..._episodeFocus,
+      ..._seasonFocus,
     ]) {
       node.dispose();
     }
@@ -503,6 +537,13 @@ class _DetailPageState extends State<DetailPage> {
               child: _episodeStatus(details),
             )
           else ...[
+            if (_seasons case final shelf?)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                  child: _enter(4, _seasonShelf(shelf, m)),
+                ),
+              ),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
@@ -612,6 +653,11 @@ class _DetailPageState extends State<DetailPage> {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: _warning(details.warning, m),
+          ),
+        if (_seasons case final shelf?)
+          Padding(
+            padding: EdgeInsets.only(top: desktop ? 22 : 20),
+            child: _enter(4, _seasonShelf(shelf, m)),
           ),
       ],
     );
@@ -1173,6 +1219,157 @@ class _DetailPageState extends State<DetailPage> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _seasonShelf(SeriesSeasonShelf shelf, _Metrics m) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.32),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 0, 2, 0),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.layers_rounded,
+                  size: m.tag + 5,
+                  color: scheme.primary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '系列多季',
+                  style: TextStyle(
+                    fontSize: m.tag + 3,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '共 ${shelf.items.length} 季',
+                    style: TextStyle(
+                      fontSize: m.note - 1,
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  '左右滑动切换',
+                  style: TextStyle(fontSize: m.note - 1, color: scheme.outline),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 88,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.zero,
+              itemCount: shelf.items.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (context, index) =>
+                  _seasonCard(shelf.items[index], index, m),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _seasonCard(SeriesSeason season, int index, _Metrics m) {
+    final scheme = Theme.of(context).colorScheme;
+    final background = season.current
+        ? scheme.primaryContainer.withValues(alpha: 0.55)
+        : scheme.surfaceContainerHigh.withValues(alpha: 0.65);
+    return SizedBox(
+      width: 132,
+      child: Material(
+        color: background,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          focusNode: _seasonFocus.length > index
+              ? _seasonFocus[index]
+              : null,
+          focusColor: scheme.primary.withValues(alpha: 0.12),
+          onTap: season.current ? null : () => _openSeason(season),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      season.label,
+                      style: TextStyle(
+                        fontSize: m.tag + 2,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    if (season.current)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.primary.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '当前',
+                          style: TextStyle(
+                            fontSize: m.note - 2,
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                Text(
+                  season.current ? '正在浏览' : season.episodeLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: m.note,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                Text(
+                  season.dateLabel.isEmpty
+                      ? (season.finished ? '已完结' : '连载中')
+                      : season.dateLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: m.note - 1, color: scheme.outline),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 

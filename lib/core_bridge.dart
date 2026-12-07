@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
 import 'network_gate.dart';
+import 'series_seasons.dart';
 import 'danmaku_models.dart';
 import 'background_downloads.dart';
 import 'local_store.dart';
@@ -172,6 +173,7 @@ abstract class AppRepository {
   Future<String> cover(Drama drama, {bool force = false});
   bool coverCached(Drama drama) => false;
   Future<DramaDetail> detail(Drama drama);
+  Future<SeriesSeasonShelf?> seriesSeasons(Drama drama) async => null;
   Future<PlaybackPlan> resolve(Drama drama, Episode episode, {int quality = 0});
   Future<PlaybackPlan> fallback(PlaybackPlan current);
   Future<void> cancelPlayback();
@@ -523,6 +525,7 @@ class NativeRepository extends AppRepository {
         'cover',
         'prepareCover',
         'detail',
+        'seriesSeasons',
         'metadata',
         'resolve',
         'preload',
@@ -721,6 +724,18 @@ class NativeRepository extends AppRepository {
   Future<DramaDetail> detail(Drama drama) async => DramaDetail.fromJson(
     await _call({'action': 'detail', 'drama': drama.toJson()}),
   );
+
+  @override
+  Future<SeriesSeasonShelf?> seriesSeasons(Drama drama) async {
+    if (drama.source != 'hongguo') return null;
+    final data = await _call({
+      'action': 'seriesSeasons',
+      'drama': drama.toJson(),
+    });
+    final shelf = SeriesSeasonShelf.fromJson(data);
+    return shelf.hasSeasons ? shelf : null;
+  }
+
   @override
   Future<PlaybackPlan> resolve(
     Drama drama,

@@ -1,6 +1,34 @@
 # 红果取流修复 — 完整调研与移植方案
 
-## 2026-11-25 结论：已修复（现行协议是 V5 播放签名，不是 field-25）
+## 2026-12-08 结论：已修复（协议 v4 / 7.4.7.32 / medusa field21=369）
+
+- 上游 12-04 又换了一版播放协议（iDuanJu 提交 `fd3052f`「播放协议 v4 (74732)」）。旧 7.4.5.32 profile
+  的请求全部被软拒绝：两个播放端点都回 HTTP 200 + 0 字节，`preload/v1` 的旧路径另有 404。
+- 协议 v4 与上一版的差异（`provider_hongguo_protocol.go` 已同步）：
+  | 项 | 旧（7.4.5.32） | 新（7.4.7.32） |
+  | --- | --- | --- |
+  | medusa 第 21 字段 | 312 | **369** |
+  | version_code / version_name | 74532 / 7.4.5.32 | **74732 / 7.4.7.32** |
+  | preload `device_level` | 2 | **4** |
+  | 主通道 | preload/v1 | **video_model/v1 单集（reading.snssdk.com 优先）**，preload/v1 次之 |
+  | video_tab 兜底 host | b / hl | b / hl / **lf** |
+  | 播放 UA | okhttp/4.12.0 | **com.phoenix.read/74732 …Cronet/TTNetVersion:8d40f833** |
+- 已落地：
+  - `provider_hongguo_protocol.go`：field21=369、74732 profile、PreloadLevel=4、
+    `SingleHosts` / `SinglePath`（`/novel/player/video_model/v1/`）、Tab host 加 `lf`。
+  - `provider_hongguo_playback_v5.go`：新增 `resolveHongguoSingleV5`（gzip 请求体 + V5 三头签名），
+    取流顺序改为 单集 video_model → preload/v1 → video_tab/v1，UA 统一为 74732 Cronet。
+  - 网页侧 `/player/<series_id>` 路由已改（旧 `/player/<series_id>/<vid>` 变 404），
+    `/video/public/<token>/360p.mp4` 与 `/api/video/protected/fallback-play-info` 只认 token id，
+    匿名只能取到前几集，因此仅作最后兜底，不再作为主路径。
+- 验证（2026-12-08 20:0x 实测）：
+  - `GZ_LIVE=1 go test ./core -run 'TestZZLiveHongguoPlaybackV5Only|TestZZLiveSourceSmoke|TestZZLiveHongguoSeasonShelf' -v`
+    → 第 1/2/3 集 0.1–0.3s 出片源；首页 → 详情 → 取流全链通。
+  - 离线 `go test ./core` 全绿（含 `TestHongguoPlaybackV5GoldenVector`）。
+- 参考实现快照见 `docs/reference/iduanju-hongguo/`（本仓库为 11-24 版；协议 v4 的差异来自
+  `my-name-is-alan/iDuanJu@fd3052f` 与 `configs/hongguo-protocol.json`）。
+
+## 2026-11-25 记录：V5 播放签名（field21=312）曾修复过一轮
 
 - 上游 11-23 再次收紧：field-25 方言（`provider_hongguo_current.go`）的请求整体被判无效，
   POST `video_model/v1` / `multi_video_model/v1` / `player/v1` 全部 HTTP 200 + 0 字节；

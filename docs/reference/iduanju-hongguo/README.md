@@ -25,3 +25,20 @@
 移植约定：常量表与变换**一个字节都不要改**——它们是线上协议数据，改错就会变成 HTTP 200 + 空包。
 每改一次签名相关代码，先跑 `go test ./core -run TestHongguoPlaybackV5GoldenVector`，
 过了再跑联网回归 `GZ_LIVE=1 go test ./core -run TestZZLiveHongguoPlaybackV5Only -v`。
+
+## 2026-12-08 快照更新（协议 v4 / 7.4.7.32 / field21=369）
+
+已用上游 my-name-is-alan/iDuanJu@fd3052f（12-04「播放协议 v4 (74732)」）刷新本目录里的
+HGProtocolConfig.swift、HGCurrentPlayer.swift、HGStreamExtras.swift，并补入拆分后的
+HongguoClient+PlaybackResolve.swift（取流）、HongguoClient+SeriesAndWeb.swift（系列多季 / 网页详情）
+以及可远程下发的 configs/hongguo-protocol.json。
+
+- 协议参数不再写死在代码里：客户端会读 configs/hongguo-protocol.json，把 field21、appQuery、
+  preload/tab 的 host/路径/device_level 与基准设备身份都做成可下发项；
+  **以后上游再改这些值，先看这个 JSON 有没有更新**，签名算法本身基本不动。
+- 现行取流顺序：ideo_model/v1 单集（eading.snssdk.com 优先）→ multi_video_model/preload/v1
+  （dr_scene=preload、device_level=4）→ ideo_tab/multi_video_model/v1（GET，b/hl/lf）。
+- 系列多季：上游 App 里每一季是独立 series_id（标题带「第二季」），
+  上游的货架由「详情内联 relate 列表 + plan/v?scene=10&stick_ids= + 按标题搜索归组」三路合并，
+  本项目 
+ative/core/provider_hongguo_seasons.go 走的是标题搜索归组 + 详情补集数/上线日期。

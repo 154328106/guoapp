@@ -30,17 +30,17 @@ struct HGProtocolConfig: Equatable {
     ]
 
     static let builtin = HGProtocolConfig(
-        configVersion: 2, field21: 312,
+        configVersion: 4, field21: 369,
         appQuery: [
-            ("aid", "8662"), ("app_name", "novelread"), ("version_code", "74532"), ("version_name", "7.4.5.32"),
-            ("update_version_code", "74532"), ("manifest_version_code", "74532"), ("os", "android"), ("ssmix", "a"),
+            ("aid", "8662"), ("app_name", "novelread"), ("version_code", "74732"), ("version_name", "7.4.7.32"),
+            ("update_version_code", "74732"), ("manifest_version_code", "74732"), ("os", "android"), ("ssmix", "a"),
             ("channel", "update_64"), ("device_platform", "android"), ("device_type", "25053RT47C"),
             ("device_brand", "Redmi"), ("os_version", "16"), ("os_api", "36"), ("ac", "wifi"), ("language", "zh"),
             ("host_abi", "arm64-v8a"),
         ].map { HGKV(k: $0.0, v: $0.1) },
         preloadHosts: ["reading.snssdk.com", "api5-normal-sinfonlinea.fqnovel.com", "api5-normal-sinfonlineb.fqnovel.com"],
-        preloadPath: "/novel/player/multi_video_model/preload/v1", preloadDrScene: "preload", preloadDeviceLevel: 2,
-        tabHosts: ["api5-normal-sinfonlineb.fqnovel.com", "api5-normal-hl.fqnovel.com"],
+        preloadPath: "/novel/player/multi_video_model/preload/v1", preloadDrScene: "preload", preloadDeviceLevel: 4,
+        tabHosts: ["api5-normal-sinfonlineb.fqnovel.com", "api5-normal-hl.fqnovel.com", "api5-normal-lf.fqnovel.com"],
         tabPath: "/reading/bookapi/video_tab/multi_video_model/v1/", tabDeviceLevel: 1,
         fallbackIdentity: HGPlayerIdentity(deviceId: "1624456208323876", iid: "1624456208327972",
                                            cdid: "91d56f7e-c027-4ce9-9a3c-229d59a13c3b", openudid: "56a962410c494bba", registeredAt: 0)

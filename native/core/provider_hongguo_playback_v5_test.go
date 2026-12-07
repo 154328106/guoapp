@@ -55,19 +55,40 @@ func TestHongguoPlaybackV5GoldenVector(t *testing.T) {
 	}
 }
 
-// preload/v1 的请求体必须与上游一致（键排序后 JSON），并保持 gzip 可解。
+// preload/v1 与 video_model/v1 的请求配置必须与协议 v4（7.4.7.32）一致。
 func TestHongguoPreloadBodyShape(t *testing.T) {
 	cfg := hongguoProtocolCurrent()
-	if cfg.PreloadPath != "/novel/player/multi_video_model/preload/v1" || cfg.PreloadDrScene != "preload" || cfg.PreloadLevel != 2 {
+	if cfg.PreloadPath != "/novel/player/multi_video_model/preload/v1" || cfg.PreloadDrScene != "preload" || cfg.PreloadLevel != 4 {
 		t.Fatalf("preload 配置异常：%+v", cfg)
 	}
-	if cfg.Field21 == nil || *cfg.Field21 != 312 {
-		t.Fatalf("field21 应为 312，实际 %v", cfg.Field21)
+	if cfg.SinglePath != "/novel/player/video_model/v1/" || len(cfg.SingleHosts) == 0 {
+		t.Fatalf("video_model/v1 单集通道配置异常：%+v", cfg)
+	}
+	if cfg.SingleHosts[0] != "reading.snssdk.com" {
+		t.Fatalf("单集通道应优先 reading.snssdk.com，实际 %v", cfg.SingleHosts)
+	}
+	if cfg.Field21 == nil || *cfg.Field21 != 369 {
+		t.Fatalf("field21 应为 369（协议 v4），实际 %v", cfg.Field21)
+	}
+	var versionCode, versionName string
+	for _, pair := range cfg.AppQuery {
+		switch pair[0] {
+		case "version_code":
+			versionCode = pair[1]
+		case "version_name":
+			versionName = pair[1]
+		}
+	}
+	if versionCode != "74732" || versionName != "7.4.7.32" {
+		t.Fatalf("客户端版本应为 74732 / 7.4.7.32，实际 %s / %s", versionCode, versionName)
 	}
 	if cfg.FallbackID.DeviceID == "" || cfg.FallbackID.InstallID == "" || cfg.FallbackID.CDID == "" {
 		t.Fatal("基准设备身份缺失")
 	}
 	if cfg.TabLevel != 1 || len(cfg.TabHosts) == 0 || len(cfg.PreloadHosts) == 0 {
 		t.Fatal("video_tab 兜底配置缺失")
+	}
+	if !strings.Contains(hongguoPlaybackV5UA, "74732") {
+		t.Fatalf("播放 UA 应带 74732，实际 %s", hongguoPlaybackV5UA)
 	}
 }

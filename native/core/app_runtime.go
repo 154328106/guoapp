@@ -419,6 +419,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.prepareCover(ctx, input.Drama)
 	case "detail":
 		return engine.nativeDetail(ctx, input.Drama)
+	case "seriesSeasons":
+		return engine.nativeSeriesSeasons(ctx, input.Drama)
 	case "metadata":
 		return engine.nativeMetadata(ctx, input.Drama)
 	case "followCheck":
@@ -669,6 +671,30 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama nativeDrama)
 		warning = err.Error()
 	}
 	return map[string]any{"drama": drama, "chapters": chapters, "warning": warning}, nil
+}
+
+// nativeSeriesSeasons 返回红果「系列多季」货架：同主标题的各季（series_id / 集数 / 上线日期）。
+func (engine *nativeEngine) nativeSeriesSeasons(ctx context.Context, drama nativeDrama) (any, error) {
+	source, sourceID, valid := splitProviderDramaID(drama.ID)
+	if !valid {
+		return nil, errors.New("剧集信息无效，请刷新剧库")
+	}
+	if source != sourceHongguo {
+		return map[string]any{"title": "", "items": []hongguoSeasonRef{}}, nil
+	}
+	anchor := Drama{
+		ID: drama.ID, Source: source, SourceID: sourceID, Title: drama.Title, Name: drama.Title,
+		Cover: drama.Cover, TotalEpisode: strconv.Itoa(drama.Episodes), EpisodeCount: strconv.Itoa(drama.Episodes),
+		OnlineDate: drama.OnlineDate, ReleaseStatus: drama.ReleaseStatus,
+	}
+	items, title, err := engine.downloader.hongguoSeasonShelf(ctx, anchor)
+	if err != nil && len(items) == 0 {
+		return nil, err
+	}
+	if items == nil {
+		items = []hongguoSeasonRef{}
+	}
+	return map[string]any{"title": title, "items": items}, nil
 }
 
 func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput) (nativePlan, error) {

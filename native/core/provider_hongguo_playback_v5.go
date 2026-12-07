@@ -39,10 +39,10 @@ import (
 const (
 	hongguoPlaybackV5License = "646637794"
 	hongguoPlaybackV5Aid     = "8662"
-	// hongguoPlaybackV5UA：preload/v1 走的 okhttp 客户端标识。
-	hongguoPlaybackV5UA = "okhttp/4.12.0"
-	// hongguoPlaybackV5TabUA：video_tab 兜底通道用的 Cronet 标识。
-	hongguoPlaybackV5TabUA = "com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
+	// hongguoPlaybackV5UA：7.4.7.32（协议 v4）播放通道统一的 Cronet 客户端标识。
+	hongguoPlaybackV5UA = "com.phoenix.read/74732 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:8d40f833 2026-03-03 QuicVersion:21ac1950 2025-11-18)"
+	// hongguoPlaybackV5TabUA：video_tab 兜底通道沿用同一标识。
+	hongguoPlaybackV5TabUA = hongguoPlaybackV5UA
 )
 
 type hongguoPlaybackV5Signed struct {
@@ -489,6 +489,80 @@ func hongguoPlaybackV5RememberHost(host string) {
 	hongguoPlaybackV5HostMu.Unlock()
 }
 
+// resolveHongguoSingleV5 —— 协议 v4 主通道：POST novel/player/video_model/v1/（gzip 请求体，单集）。
+func (downloader *Downloader) resolveHongguoSingleV5(ctx context.Context, videoID string, identity hongguoPlayerIdentity) (providerMedia, error) {
+	cfg := hongguoProtocolCurrent()
+	raw, err := json.Marshal(map[string]any{
+		"biz_param": map[string]any{
+			"detail_page_version":       0,
+			"device_level":              cfg.PreloadLevel,
+			"disable_digg_stat":         false,
+			"disable_video_relate_book": false,
+			"need_all_video_definition": true,
+			"need_mp4_align":            false,
+			"use_os_player":             false,
+			"use_server_dns":            false,
+			"video_platform":            1024,
+		},
+		"video_id": videoID,
+	})
+	if err != nil {
+		return providerMedia{}, err
+	}
+	gz, err := gzipBytes(raw)
+	if err != nil {
+		return providerMedia{}, err
+	}
+	pairs := hongguoPlaybackV5Pairs(cfg, identity)
+
+	sawEmpty := false
+	var lastErr error = errHongguoPlayerEmptyBody
+	for _, host := range hongguoPlaybackV5OrderedHosts(cfg.SingleHosts) {
+		if ctx.Err() != nil {
+			return providerMedia{}, ctx.Err()
+		}
+		signed, err := hongguoPlaybackV5Sign(pairs, time.Now().UnixMilli(), gz, true, cfg.Field21)
+		if err != nil {
+			return providerMedia{}, err
+		}
+		url := "https://" + host + cfg.SinglePath + "?" + signed.Query
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(gz))
+		if err != nil {
+			return providerMedia{}, err
+		}
+		request.Header.Set("User-Agent", hongguoPlaybackV5UA)
+		request.Header.Set("Accept", "application/json")
+		request.Header.Set("Content-Encoding", "gzip")
+		for k, v := range signed.Headers {
+			if v != "" {
+				request.Header.Set(k, v)
+			}
+		}
+		content, status, err := downloader.hongguoPlaybackV5Do(ctx, request, 15*time.Second)
+		if err != nil {
+			if status == http.StatusTooManyRequests || status >= 500 {
+				lastErr = fmt.Errorf("红果 video_model/v1 HTTP %d", status)
+				continue
+			}
+			return providerMedia{}, err
+		}
+		if len(content) == 0 {
+			sawEmpty = true
+			continue
+		}
+		media, err := downloader.hongguoPlaybackV5Parse(ctx, content, videoID, "video_model/v1", false)
+		if err != nil {
+			return providerMedia{}, err
+		}
+		hongguoPlaybackV5RememberHost(host)
+		return media, nil
+	}
+	if sawEmpty {
+		return providerMedia{}, errHongguoPlayerEmptyBody
+	}
+	return providerMedia{}, lastErr
+}
+
 // resolveHongguoPreloadV5 —— 主通道：POST multi_video_model/preload/v1（gzip 请求体）。
 func (downloader *Downloader) resolveHongguoPreloadV5(ctx context.Context, videoID string, identity hongguoPlayerIdentity) (providerMedia, error) {
 	cfg := hongguoProtocolCurrent()
@@ -732,7 +806,17 @@ func (downloader *Downloader) resolveHongguoPlaybackV5(ctx context.Context, vide
 }
 
 func (downloader *Downloader) tryHongguoPlaybackV5Identity(ctx context.Context, videoID string, identity hongguoPlayerIdentity) (providerMedia, error) {
-	media, err := downloader.resolveHongguoPreloadV5(ctx, videoID, identity)
+	media, err := downloader.resolveHongguoSingleV5(ctx, videoID, identity)
+	if err == nil {
+		return media, nil
+	}
+	if ctx.Err() != nil {
+		return providerMedia{}, ctx.Err()
+	}
+	if !errors.Is(err, errHongguoPlayerEmptyBody) {
+		return providerMedia{}, err
+	}
+	media, err = downloader.resolveHongguoPreloadV5(ctx, videoID, identity)
 	if err == nil {
 		return media, nil
 	}
