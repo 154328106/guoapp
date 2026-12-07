@@ -486,6 +486,11 @@ class PlaybackSession extends ChangeNotifier {
     await platform.setProperty('network-timeout', '20');
   }
 
+  /// 取流被更新的一次播放请求取消时，Go 侧会回 context canceled；
+  /// 这不是真失败，交给新请求继续，不要弹「无法播放」。
+  static bool _superseded(String message) =>
+      message.contains('context canceled') || message.contains('已取消');
+
   Future<void> play(
     int index, {
     double position = 0,
@@ -607,10 +612,14 @@ class PlaybackSession extends ChangeNotifier {
         } else {
           if (prepared != null) await _release(prepared.session);
           if (_current(ticket)) {
+            final message = error is AppFailure
+                ? error.message
+                : '无法播放这一集，请重试或换一集。';
+            if (_superseded(message)) return;
             DiaryService.add('[Play] 无法播放：${_diagnostic(error)}');
             _loading = false;
             _localFailure = error is AppFailure && error.code == 'local_media';
-            _error = error is AppFailure ? error.message : '无法播放这一集，请重试或换一集。';
+            _error = message;
             _notify();
           }
         }
@@ -624,8 +633,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> _swap(int index, bool playWhenReady) async {
-    final plan = _standbyPlan!;
-    final next = _standby!;
+    final plan = _standbyPlan!;    final next = _standby!;
     final previous = _player;
     final previousPlan = _plan;
     final volume = previous.state.volume;

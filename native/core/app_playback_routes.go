@@ -5,9 +5,27 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net/url"
 	"sort"
+	"strings"
 	"time"
 )
+
+// nativeDirectMedia 判断这条线路能不能把真实地址直接交给播放器：
+// 普通直链 MP4、不需要本地改写播放列表、不依赖本地签发/刷新的凭证。
+func nativeDirectMedia(media providerMedia) bool {
+	if !isProviderHTTPMediaURL(media.URL) {
+		return false
+	}
+	if media.credentials != nil || len(media.HLSKey) > 0 || media.Playlist != "" {
+		return false
+	}
+	parsed, err := url.Parse(media.URL)
+	if err != nil {
+		return false
+	}
+	return !strings.HasSuffix(strings.ToLower(parsed.Path), ".m3u8")
+}
 
 type nativePlaybackChoice struct {
 	danmakuSeries string
@@ -84,7 +102,15 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 		plan.ExpiresAt = media.credentials.expires.UnixMilli()
 	}
 	choice.streamSession = ""
-	{
+	// 普通 MP4（非 HLS、无凭证令牌）直接给播放器真实地址：本地转一层只是为了补
+	// Referer / UA，但转层自己的 Range 处理一旦和播放器的期望不一致，播放器就会
+	// 停在拿到的那一小段上（画面定格、mpv 还自称 playing）。红果的片源都属于这一类。
+	if nativeDirectMedia(media) {
+		plan.Headers = map[string]string{
+			"User-Agent": userAgent,
+			"Referer":    firstNonEmpty(media.Referer, "https://novel.snssdk.com/"),
+		}
+	} else {
 		engine.mu.Lock()
 		if engine.stream == nil {
 			engine.stream, err = newNativeStreamServer(engine.downloader)
