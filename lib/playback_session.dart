@@ -628,7 +628,9 @@ class PlaybackSession extends ChangeNotifier {
     _bind();
     _openedIndex = index;
     _acceptErrors = true;
-    unawaited(previous.stop().catchError((Object _) {}));
+    // 换集时先等上一集完全关闭再播放新的一集：两个播放器共用一个画面输出，
+    // 旧播放器还在 stop() 的过程中 play() 新一集，会把刚起来的这一集顶停（播约 1 秒就停）。
+    final stopping = previous.stop().catchError((Object _) {});
     if (previousPlan != null) unawaited(_release(previousPlan.session));
     danmaku.setPlan(plan);
     _notify();
@@ -637,6 +639,7 @@ class PlaybackSession extends ChangeNotifier {
       await _limitCache(next, false);
       await next.setVolume(volume);
       await _setRate(_rate);
+      await stopping.timeout(const Duration(milliseconds: 1500), onTimeout: () {});
       if (_current(ticket) && _foreground && _playIntent) await next.play();
     } catch (_) {
       if (_current(ticket)) _queueRecovery('open_exception');

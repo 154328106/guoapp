@@ -1,3 +1,4 @@
+﻿import 'dart:async';
 import 'dart:ui';
 
 import 'package:duanju_app/core_bridge.dart';
@@ -366,6 +367,35 @@ void main() {
     expect(player.stops, greaterThan(0));
     expect(repository.released, contains('session-1'));
     expect(session.standbyIndex, -1);
+  });
+
+  test('切到下一集时先等上一集关完再开播', () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final standby = FakePlayer();
+    final (session, player) = await _open(repository, store, standby: standby);
+    await _settle(player);
+
+    final gate = Completer<void>();
+    player.stopGate = gate;
+
+    final switching = session.play(1);
+    await pumpEventQueue();
+
+    expect(identical(session.player, standby), isTrue);
+    expect(player.stops, greaterThan(0));
+    expect(
+      standby.state.playing,
+      isFalse,
+      reason: '上一集还没关完就不能开始播下一集，否则新一集会播一秒就停',
+    );
+
+    gate.complete();
+    player.stopGate = null;
+    await switching;
+    await pumpEventQueue();
+
+    expect(standby.state.playing, isTrue);
   });
 
   test('jumping elsewhere drops the waiting next episode', () async {

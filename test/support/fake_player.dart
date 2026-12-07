@@ -10,6 +10,8 @@ class FakePlayer implements Player {
   final seeks = <Duration>[];
   var stops = 0;
   var disposed = false;
+  /// 用来把 stop() 挂住，模拟「上一集还没关完就开始播下一集」的时序。
+  Completer<void>? stopGate;
   final _playing = StreamController<bool>.broadcast(sync: true);
   final _completed = StreamController<bool>.broadcast(sync: true);
   final _position = StreamController<Duration>.broadcast(sync: true);
@@ -93,6 +95,8 @@ class FakePlayer implements Player {
   Future<void> stop() async {
     stops++;
     state = state.copyWith(playing: false, position: Duration.zero);
+    final gate = stopGate;
+    if (gate != null) await gate.future;
   }
 
   @override
