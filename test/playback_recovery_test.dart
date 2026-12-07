@@ -68,7 +68,7 @@ void main() {
       );
     });
 
-    test('真的在缓冲时给 20 秒', () {
+    test('真的在缓冲时给 12 秒', () {
       final freeze = PlaybackFreeze();
       freeze.frozen(
         position: Duration.zero,
@@ -83,7 +83,7 @@ void main() {
           playing: true,
           buffering: true,
           foreground: true,
-          now: start.add(const Duration(seconds: 12)),
+          now: start.add(const Duration(seconds: 8)),
         ),
         isFalse,
       );
@@ -93,7 +93,7 @@ void main() {
           playing: true,
           buffering: true,
           foreground: true,
-          now: start.add(const Duration(seconds: 20)),
+          now: start.add(const Duration(seconds: 12)),
         ),
         isTrue,
       );

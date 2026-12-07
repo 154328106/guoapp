@@ -322,6 +322,27 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 		}
 	}
 	response, err := stream.nativeRequest(upstream)
+	if err != nil && ctx.Err() == nil {
+		// CDN 偶发掐断连接（io_error / EOF）。直接回 502 会让播放器卡在那一帧，
+		// 这里换一条新连接再要一次同一段，对播放器透明。
+		stream.nativeLog(info, "upstream_retry", asset.address, nativeStreamError(err), 0, "")
+		select {
+		case <-time.After(300 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		retry, buildErr := http.NewRequestWithContext(ctx, request.Method, asset.address, nil)
+		if buildErr == nil {
+			retry.Header.Set("User-Agent", userAgent)
+			retry.Header.Set("Referer", session.referer)
+			for _, name := range []string{"Range", "If-Range"} {
+				if value := request.Header.Get(name); value != "" {
+					retry.Header.Set(name, value)
+				}
+			}
+			upstream = retry
+			response, err = stream.nativeRequest(retry)
+		}
+	}
 	if err != nil {
 		http.Error(writer, "读取媒体失败，请重试", http.StatusBadGateway)
 		return

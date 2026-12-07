@@ -1,4 +1,4 @@
-import 'models.dart';
+﻿import 'models.dart';
 
 enum PlaybackRecoveryAction { alternative, refresh, stop }
 
@@ -34,7 +34,7 @@ class PlaybackRecovery {
 class PlaybackFreeze {
   PlaybackFreeze({
     this.idleLimit = const Duration(seconds: 5),
-    this.bufferingLimit = const Duration(seconds: 20),
+    this.bufferingLimit = const Duration(seconds: 12),
     this.maxRetries = 2,
   });
 

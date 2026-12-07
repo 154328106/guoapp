@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:duanju_app/core_bridge.dart';
@@ -396,6 +396,27 @@ void main() {
     await pumpEventQueue();
 
     expect(standby.state.playing, isTrue);
+  });
+
+  test('播放器自己停了（CDN 断流）也会自动重开', () async {
+    final repository = _PlaybackRepository();
+    final store = await openStore();
+    final (session, player) = await _open(repository, store);
+    await _settle(player);
+    final before = repository.fallbacks + repository.resolved.length;
+
+    // 上游连接被掐断后 mpv 会自己把 playing 置 false，但用户并没有暂停
+    player.pause();
+    player.progress(_seconds(5), duration: _seconds(100));
+    await Future<void>.delayed(const Duration(seconds: 7));
+    await pumpEventQueue();
+
+    expect(session.paused, isFalse, reason: '用户没暂停，就还应该认为在播');
+    expect(
+      repository.fallbacks + repository.resolved.length,
+      greaterThan(before),
+      reason: '卡住 5 秒后应该自动重开，而不是一直停在那一帧',
+    );
   });
 
   test('jumping elsewhere drops the waiting next episode', () async {

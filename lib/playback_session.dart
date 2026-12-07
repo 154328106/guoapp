@@ -62,27 +62,31 @@ class PlaybackSession extends ChangeNotifier {
     _healthTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_closed || !_acceptErrors || _loading || _error != null) return;
       final state = player.state;
+      // 只看「用户想不想播」：CDN 掐断连接时播放器自己会变成 playing=false，
+      // 按 mpv 的状态判断就永远检测不到，会一直卡在那一帧。
+      final intended = _playIntent && !state.completed;
       if (_health.stalled(
         position: state.position,
-        playing: state.playing && _playIntent,
+        playing: intended,
         foreground: _foreground,
         now: DateTime.now(),
       )) {
         unawaited(_recover('position_stalled_20s'));
         return;
       }
-      // 换集后偶发：播放器自称在播、也不报错，但画面就停在原地不动。
+      // 播放在播（或本该在播）、也不报错，但进度就停在原地不动：
       // 重开这一集能救回来（换走再换回来就好），所以直接自愈并留下日志。
       if (_freeze.frozen(
         position: state.position,
-        playing: state.playing && _playIntent,
+        playing: intended,
         buffering: state.buffering,
         foreground: _foreground,
         now: DateTime.now(),
       )) {
         DiaryService.add(
           '[Play] 播放停在 ${state.position.inMilliseconds / 1000} 秒不动'
-          '（buffering=${state.buffering}，线路 ${(_plan?.routeIndex ?? 0) + 1}/${_plan?.routeCount ?? 1}，'
+          '（mpv=${state.playing ? 'playing' : 'idle'}，buffering=${state.buffering}，'
+          '线路 ${(_plan?.routeIndex ?? 0) + 1}/${_plan?.routeCount ?? 1}，'
           '清晰度=$qualityLabel，第 ${_index + 1} 集），自动重开',
         );
         unawaited(_recover('position_frozen'));
