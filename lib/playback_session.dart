@@ -61,13 +61,31 @@ class PlaybackSession extends ChangeNotifier {
     );
     _healthTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_closed || !_acceptErrors || _loading || _error != null) return;
+      final state = player.state;
       if (_health.stalled(
-        position: player.state.position,
-        playing: player.state.playing && _playIntent,
+        position: state.position,
+        playing: state.playing && _playIntent,
         foreground: _foreground,
         now: DateTime.now(),
       )) {
         unawaited(_recover('position_stalled_20s'));
+        return;
+      }
+      // 换集后偶发：播放器自称在播、也不报错，但画面就停在原地不动。
+      // 重开这一集能救回来（换走再换回来就好），所以直接自愈并留下日志。
+      if (_freeze.frozen(
+        position: state.position,
+        playing: state.playing && _playIntent,
+        buffering: state.buffering,
+        foreground: _foreground,
+        now: DateTime.now(),
+      )) {
+        DiaryService.add(
+          '[Play] 播放停在 ${state.position.inMilliseconds / 1000} 秒不动'
+          '（buffering=${state.buffering}，线路 ${(_plan?.routeIndex ?? 0) + 1}/${_plan?.routeCount ?? 1}，'
+          '清晰度=$qualityLabel，第 ${_index + 1} 集），自动重开',
+        );
+        unawaited(_recover('position_frozen'));
       }
     });
     unawaited(play(index, position: position, playWhenReady: autoplay));
@@ -124,6 +142,8 @@ class PlaybackSession extends ChangeNotifier {
   late final PlaybackPreloader _preloader;
   final _recovery = PlaybackRecovery();
   final _health = PlaybackHealth();
+  final _freeze = PlaybackFreeze();
+  final _playerOps = <Player, Future<void>>{};
   final int _epoch;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Timer? _saveTimer;
@@ -496,6 +516,7 @@ class PlaybackSession extends ChangeNotifier {
     _pendingError = false;
     _errorTimer?.cancel();
     _health.reset();
+    _freeze.reset(clearRetries: recovery == null);
     if (recovery == null) {
       _recovery.reset();
       _playIntent = playWhenReady;
@@ -521,7 +542,7 @@ class PlaybackSession extends ChangeNotifier {
         await saveProgress();
         if (!_current(ticket)) return;
         _openedIndex = -1;
-        await player.stop();
+        await _enqueue(player, () => player.stop());
         final previous = _plan;
         _plan = null;
         if (recovery == PlaybackRecoveryAction.alternative) {
@@ -611,6 +632,7 @@ class PlaybackSession extends ChangeNotifier {
     _pendingError = false;
     _errorTimer?.cancel();
     _health.reset();
+    _freeze.reset(clearRetries: true);
     _recovery.reset();
     _playIntent = playWhenReady;
     _resumePosition = 0;
@@ -630,7 +652,7 @@ class PlaybackSession extends ChangeNotifier {
     _acceptErrors = true;
     // 换集时先等上一集完全关闭再播放新的一集：两个播放器共用一个画面输出，
     // 旧播放器还在 stop() 的过程中 play() 新一集，会把刚起来的这一集顶停（播约 1 秒就停）。
-    final stopping = previous.stop().catchError((Object _) {});
+    final stopping = _enqueue(previous, () => previous.stop());
     if (previousPlan != null) unawaited(_release(previousPlan.session));
     danmaku.setPlan(plan);
     _notify();
@@ -671,22 +693,37 @@ class PlaybackSession extends ChangeNotifier {
     unawaited(_open(standby, plan));
   }
 
-  Future<void> _open(Player standby, PlaybackPlan plan) async {
-    try {
-      await _configure(standby, plan);
-      await _limitCache(standby, true);
-      await standby.open(
-        Media(plan.url, httpHeaders: plan.headers),
-        play: false,
-      );
-    } catch (_) {
-      if (identical(_standbyPlan, plan)) _dropStandby();
-      return;
-    }
-    if (_closed || !identical(_standbyPlan, plan)) return;
-    _standbyOpen = true;
-    _standbyAt = DateTime.now();
-    _notify();
+  Future<void> _open(Player standby, PlaybackPlan plan) {
+    // 同一个播放器的 open / stop 必须排队：上一个 stop 还没落地就 open，
+    // 会让它起来播一秒就卡住（换集时最容易踩到）。
+    return _enqueue(standby, () async {
+      try {
+        await _configure(standby, plan);
+        await _limitCache(standby, true);
+        await standby.open(
+          Media(plan.url, httpHeaders: plan.headers),
+          play: false,
+        );
+      } catch (_) {
+        if (identical(_standbyPlan, plan)) _dropStandby();
+        return;
+      }
+      if (_closed || !identical(_standbyPlan, plan)) return;
+      _standbyOpen = true;
+      _standbyAt = DateTime.now();
+      _notify();
+    });
+  }
+
+  /// 播放器的生命周期操作按播放器排队，避免 open / stop 互相插队。
+  Future<void> _enqueue(Player target, Future<void> Function() operation) {
+    final previous = _playerOps[target] ?? Future<void>.value();
+    final next = previous
+        .catchError((Object _) {})
+        .then((_) => operation())
+        .catchError((Object _) {});
+    _playerOps[target] = next;
+    return next;
   }
 
   void _dropStandby() {
@@ -695,7 +732,8 @@ class PlaybackSession extends ChangeNotifier {
     _standbyPlan = null;
     _standbyIndex = -1;
     _standbyOpen = false;
-    if (opened) unawaited(_standby?.stop().catchError((Object _) {}));
+    final standby = _standby;
+    if (opened && standby != null) unawaited(_enqueue(standby, () => standby.stop()));
     if (plan != null) unawaited(_release(plan.session));
   }
 
@@ -748,6 +786,7 @@ class PlaybackSession extends ChangeNotifier {
     endBoost();
     _playIntent = !player.state.playing;
     _health.reset();
+    _freeze.reset(clearRetries: true);
     if (_playIntent && player.state.completed) {
       unawaited(play(_index));
       return;
